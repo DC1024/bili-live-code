@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Ruff & Bytecode Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - name: Install ruff
+        run: pip install ruff
+      - name: Static check (syntax & undefined names)
+        run: ruff check --select E9,F63,F7,F82 .
+      - name: Compile Python bytecode
+        run: python -m compileall -q .
+
+  docker-smoke:
+    name: Docker Build & Health Smoke Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build image and verify /api/health & /
+        run: |
+          docker build -t bili-live-code:ci .
+          docker run -d --name bili-live-code-ci -p 18090:8090 -e BILI_WEBUI_PASSWORD=ci-test bili-live-code:ci
+          trap 'docker rm -f bili-live-code-ci 2>/dev/null || true' EXIT
+          ready=0
+          for i in $(seq 1 30); do
+            if body=$(curl -fsS http://127.0.0.1:18090/api/health 2>/dev/null); then
+              echo "Health OK: $body"
+              echo "$body" | grep -Fq "bili-live-code"
+              ready=1
+              break
+            fi
+            sleep 0.5
+          done
+          if [ "$ready" -ne 1 ]; then
+            docker logs bili-live-code-ci || true
+            exit 1
+          fi
+          curl -fsS http://127.0.0.1:18090/ | grep -qi "<html"
