@@ -3,4 +3,4 @@
 # 可选语音/弹幕互动需要 brotli 与 websocket-client
 Pillow==10.4.0
 brotli>=1.1.0
-websocket-client>=1.7.0
+websocket-client>=1.9.2
